@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+**/__pycache__/
+
+# Student-level records and derived user models contain personal data.
+data/student.csv
+data/user_item_matrix.pkl
+data/svd_model.pkl
+data/item_similarity.pkl
