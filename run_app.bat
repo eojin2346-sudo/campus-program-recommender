@@ -1,4 +1,5 @@
 @echo off
-call conda activate sm_project
+cd /d "%~dp0"
+call .venv\Scripts\activate
 streamlit run app/ui_streamlit.py
 pause

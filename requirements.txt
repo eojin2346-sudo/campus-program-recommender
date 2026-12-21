@@ -1,0 +1,11 @@
+# App (Python 3.10 - 3.13)
+pandas==2.3.3
+numpy>=1.26.4,<3
+scipy==1.15.2
+scikit-learn==1.7.2
+streamlit==1.51.0
+joblib==1.5.2
+tqdm==4.67.1
+
+# Tests
+pytest
