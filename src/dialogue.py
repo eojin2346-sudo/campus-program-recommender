@@ -11,6 +11,9 @@ def chatbot_recommend(program_df):
     user_input = st.text_input("👉 관심사를 입력하세요:")
     
     if st.button("추천 받기") and user_input.strip():
+        # 같은 프로그램의 여러 세션이 중복 추천되지 않도록 제거
+        program_df = program_df.drop_duplicates(subset=["프로그램ID"])
+
         # 텍스트 결합 (프로그램명 + 주제 + 소개 + 태그)
         text_data = (
             program_df['프로그램명'].fillna('') + ' ' +

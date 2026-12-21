@@ -3,8 +3,12 @@
     1. 성능 평가 함수 정의
 """
 import numpy as np
+import pandas as pd
 from itertools import combinations
 from sklearn.preprocessing import MinMaxScaler
+
+from ranker_cf_implicit import INCOMPLETE_WEIGHT, REG, get_mandatory_ids, train_implicit_model
+from ranker_hybrid import build_item_features, combine_scores, content_scores
 
 #Precision@K / Recall@K 계산
 def evaluate_precision_recall(sim_df, student_data, top_k=5):
@@ -67,3 +71,75 @@ def evaluate_novelty(sim_df, program_popularity, top_k=5):
     novelty = 1 - MinMaxScaler().fit_transform(np.array(avg_popularity).reshape(-1,1)).mean()
     print(f"🆕 Novelty@{top_k}: {novelty:.4f}")
     return novelty
+
+
+# =========================================
+# 개인화 추천 평가 (Leave-One-Out)
+# =========================================
+def evaluate_holdout(student_df, program_df, cb_features, top_k=10, alpha=0.9,
+                     incomplete_weight=INCOMPLETE_WEIGHT, reg=REG, seed=42):
+    """
+    학생마다 이수한 프로그램 1개를 숨기고, 추천 Top-K에 다시 나오는지 평가합니다.
+    - 대상: 법정필수 교육을 빼고 3개 이상 이수한 학생
+    - Recall@K: 숨긴 프로그램이 Top-K에 든 학생 비율
+    - NDCG@K: 순위가 높을수록 큰 점수
+    - Coverage@K: 한 번이라도 추천된 프로그램 비율
+    """
+    data = pd.DataFrame({
+        "이수자ID": student_df["이수자ID"].astype(str),
+        "프로그램ID": student_df["프로그램ID"].astype(str),
+        "이수여부": student_df["이수여부"],
+    })
+    mandatory = get_mandatory_ids(program_df)
+
+    # 학생별로 이수 프로그램 1개를 무작위로 숨김
+    done = data[(data["이수여부"] == "이수") & ~data["프로그램ID"].isin(mandatory)].drop_duplicates()
+    done = done[done.groupby("이수자ID")["프로그램ID"].transform("size") >= 3]
+    held = done.groupby("이수자ID").sample(1, random_state=seed).set_index("이수자ID")["프로그램ID"]
+    train = data[data["이수자ID"].map(held) != data["프로그램ID"]]
+
+    model = train_implicit_model(train, incomplete_weight, reg)
+    item_features = build_item_features(program_df, cb_features)
+    items = item_features.index
+    completed = train[train["이수여부"] == "이수"].drop_duplicates()
+    popularity = completed["프로그램ID"].value_counts().reindex(items, fill_value=0).astype(float)
+    liked = completed.groupby("이수자ID")["프로그램ID"].agg(set)
+    seen = train.groupby("이수자ID")["프로그램ID"].agg(set)
+
+    ranks, shown = {}, {}
+    for sid, target in held.items():
+        cb = content_scores(item_features, liked[sid])
+        scores = combine_scores(model.score(sid), cb, alpha)
+        candidates = ~items.isin(seen[sid] | mandatory)
+        for name, s in {
+            "인기순": popularity,
+            "콘텐츠": scores["CB_score"],
+            "CF(이수 기반)": scores["CF_score"],
+            "하이브리드": scores["Hybrid_score"],
+        }.items():
+            top = s[candidates].sort_values(ascending=False, kind="stable").index[:top_k]
+            hit = np.flatnonzero(top == target)
+            ranks.setdefault(name, []).append(hit[0] if len(hit) else np.inf)
+            shown.setdefault(name, set()).update(top)
+
+    result = pd.DataFrame({
+        name: {
+            f"Recall@{top_k}": np.mean(np.isfinite(r)),
+            f"NDCG@{top_k}": np.mean(1 / np.log2(np.array(r) + 2)),
+            f"Coverage@{top_k}": len(shown[name]) / len(items),
+        } for name, r in ranks.items()
+    }).T
+    result.attrs["n_students"] = len(held)
+    return result
+
+
+if __name__ == "__main__":
+    from features import build_program_features
+    from preprocess import clean_program, clean_student, load_data
+
+    program, student = load_data()
+    program, student = clean_program(program), clean_student(student)
+    features, _ = build_program_features(program)
+    result = evaluate_holdout(student, program, features)
+    print(f"\n📊 평가 대상 학생 {result.attrs['n_students']:,}명")
+    print(result.round(4).to_string())

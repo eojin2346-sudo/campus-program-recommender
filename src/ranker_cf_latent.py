@@ -1,6 +1,7 @@
 """
  ranker_cf_latent.py
     - 잠재요인 기반 협업 필터링 추천 모듈 (SVD / Matrix Factorization)
+    - 만족도를 예측하는 비교용 모델. 앱은 ranker_cf_implicit.py를 사용한다.
 """
 
 # =========================================
@@ -22,7 +23,8 @@ def build_surprise_dataset(student_df):
     - 이수자ID, 프로그램ID, 만족도평균
     """
     df = student_df[["이수자ID", "프로그램ID", "만족도평균"]].dropna(subset=["프로그램ID", "만족도평균"])
-    df["만족도평균"] = df["만족도평균"].fillna(df["만족도평균"].mean())
+    # 예측할 때와 ID 타입이 다르면 모든 프로그램이 '처음 보는 항목'이 되므로 str로 통일
+    df = df.astype({"이수자ID": str, "프로그램ID": str})
 
     reader = Reader(rating_scale=(0, 5))
     data = Dataset.load_from_df(df[["이수자ID", "프로그램ID", "만족도평균"]], reader)
@@ -62,8 +64,12 @@ def recommend_with_svd(model, student_df, program_df, student_id, top_n=5):
     """
     SVD 기반 개인화 추천
     """
+    taken = set(student_df.loc[student_df["이수자ID"].astype(str) == str(student_id), "프로그램ID"])
+
     preds = []
     for pid in program_df["프로그램ID"].unique():
+        if pid in taken:
+            continue
         est = model.predict(str(student_id), str(pid)).est
         preds.append((pid, est))
 
@@ -82,7 +88,7 @@ def recommend_with_svd(model, student_df, program_df, student_id, top_n=5):
         pd.DataFrame(preds, columns=["프로그램ID", "예상만족도"]),
         on="프로그램ID",
         how="left"
-    )
+    ).sort_values("예상만족도", ascending=False)
 
     print(f"🎯 학생 {student_id}의 Top-{top_n} 추천 결과 (SVD 기반)")
     return rec_df.reset_index(drop=True)

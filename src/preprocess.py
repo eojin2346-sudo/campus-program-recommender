@@ -75,8 +75,7 @@ def clean_student(df):
     """이수자 데이터 전처리"""
     df = df.copy()
 
-    # 결측치 처리
-    df['만족도평균'] = df['만족도평균'].fillna(0)
+    # 결측치 처리 (만족도 결측은 '미응답'이지 0점이 아니므로 그대로 둔다)
     core_cols = [c for c in df.columns if '핵심역량점수' in c]
     df[core_cols] = df[core_cols].fillna(0)
     df['마일리지'] = df['마일리지'].fillna(0)

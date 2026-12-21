@@ -9,12 +9,10 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 's
 
 from preprocess import load_data, clean_program, clean_student
 from features import build_program_features
-from ranker_cf_latent import train_svd_model, recommend_with_svd
+from ranker_cf_implicit import train_implicit_model, recommend_with_implicit
 from ranker_hybrid import hybrid_recommend
 from dialogue import chatbot_recommend
 import streamlit as st
-import pandas as pd
-import joblib
 
 # =========================================
 # 페이지 설정
@@ -47,20 +45,12 @@ def get_features(program_df):
     return features
 
 @st.cache_resource
-def load_svd_model(student_df):
-    model_path = os.path.join(os.path.dirname(__file__), "..", "data", "svd_model.pkl")
-    if os.path.exists(model_path):
-        st.info("💾 기존 SVD 모델을 불러옵니다...")
-        return joblib.load(model_path)
-    else:
-        st.info("🚀 새 SVD 모델을 학습 중입니다. (최초 1회만 소요)")
-        model = train_svd_model(student_df)
-        joblib.dump(model, model_path)
-        return model
+def get_cf_model(student_df):
+    return train_implicit_model(student_df)
 
 with st.spinner("🚀 모델 및 피처를 불러오는 중입니다..."):
     features = get_features(program)
-    svd_model = load_svd_model(student)
+    cf_model = get_cf_model(student)
 st.success("✅ 모델 준비 완료!")
 
 # =========================================
@@ -70,15 +60,10 @@ st.sidebar.header("🎓 사용자 로그인")
 student_id = st.sidebar.text_input("이수자 ID를 입력하세요")
 login_button = st.sidebar.button("로그인")
 
+# 버튼 값은 다음 rerun에서 사라지므로 로그인한 ID를 세션에 저장
 if login_button:
-    if student_id in student["이수자ID"].astype(str).values:
-        # 이수자 존재 → 디버그 출력 가능
-        try:
-            inner_uid = svd_model.trainset.to_inner_uid(student_id)
-            print("inner_uid:", inner_uid)
-        except:
-            print("해당 학생 ID는 trainset에 없음(cold start)")
-
+    st.session_state["login_id"] = student_id.strip()
+login_id = st.session_state.get("login_id")
 
 # =========================================
 # 탭 구성
@@ -86,16 +71,16 @@ if login_button:
 tab1, tab2 = st.tabs(["📊 기본 추천 (CF 기반)", "⚙️ 하이브리드 추천"])
 
 # =========================================
-# 탭 1: SVD 기반 CF 추천
+# 탭 1: 이수 이력 기반 CF 추천
 # =========================================
 with tab1:
-    if login_button:
-        if student_id in student["이수자ID"].astype(str).values:
-            st.success(f"✅ 학생 **{student_id}** 의 이수 이력이 확인되었습니다.")
-            with st.spinner("SVD 기반 추천 생성 중..."):
-                recs = recommend_with_svd(svd_model, student, program, student_id, top_n=5)
+    if login_id:
+        if login_id in student["이수자ID"].astype(str).values:
+            st.success(f"✅ 학생 **{login_id}** 의 이수 이력이 확인되었습니다.")
+            with st.spinner("이수 이력 기반 추천 생성 중..."):
+                recs = recommend_with_implicit(cf_model, program, login_id, top_n=5)
 
-            st.subheader("✨ 개인 맞춤 추천 결과 (SVD 기반)")
+            st.subheader("✨ 개인 맞춤 추천 결과 (이수 이력 기반)")
             st.dataframe(recs, use_container_width=True)
 
         else:
@@ -109,7 +94,7 @@ with tab2:
     st.markdown("### 🧩 하이브리드 추천 설정")
     st.caption("협업 필터링과 콘텐츠 기반 추천을 결합한 맞춤형 추천입니다.")
 
-    alpha = st.slider("협업 vs 콘텐츠 가중치 (α)", 0.0, 1.0, 0.6, 0.05)
+    alpha = st.slider("협업 vs 콘텐츠 가중치 (α)", 0.0, 1.0, 0.9, 0.05)
     top_n = st.slider("추천 개수", 3, 10, 5)
 
     recommend_button = st.button("🚀 맞춤 추천 받기")
@@ -123,7 +108,7 @@ with tab2:
             with st.spinner("AI가 맞춤형 추천을 생성 중입니다..."):
                 recs = hybrid_recommend(
                     student_id=student_id,
-                    svd_model=svd_model,
+                    cf_model=cf_model,
                     student_df=student,
                     program_df=program,
                     cb_features=features,
