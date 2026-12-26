@@ -15,7 +15,7 @@ Mac/Linux에서는 `.venv\Scripts\activate` 대신 `source .venv/bin/activate`�
 `data/` 폴더에 다음 파일이 있어야 합니다.
 - `program.csv`: 비교과 프로그램 정보
 - `program_hits.csv`: 프로그램 조회수 (`src/crawling.py`로 수집)
-- `student.csv`: 비교과 이수자 정보 (개인정보이므로 git에 올리지 않음)
+- `student.csv`: 비교과 이수자 정보 (개인정보 포함. 비공개)
 
 ## 실행
 ```
